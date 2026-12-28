@@ -379,9 +379,9 @@ function initBank(){
            rounds:[...new Set(Q.filter(q => q.src==='past' && q.rnd).map(q => q.rnd))].sort((a,b) => a-b) };
 }
 function qLabel(q){
-  if(q.src === 'ai') return `AI予想問題 ${q.id || ''}`.trim();   // 問題IDを表示（教員の確認・報告用）
+  if(q.src === 'ai') return 'AI予想問題 ' + (q.id || '');
   const m = /^(\d+)([AP])(\d+)/.exec(q.id || '');
-  return m ? `第${m[1]}回 ${m[2]==='A'?'午前':'午後'} ${+m[3]}` : (q.id || '過去問');
+  return m ? `第${m[1]}回 ${m[2]==='A'?'午前':'午後'} ${+m[3] + (m[2]==='P' ? 100 : 0)}` : (q.id || '過去問');  // 午後は問題101〜200
 }
 const domName = dc => BANK.DOM[dc]?.name || dc;
 const subName = sc => BANK.SUB[sc]?.name || sc;
@@ -553,7 +553,7 @@ function renderHome(){
 
 /* ------------------------- 出題設定 ------------------------- */
 function defaultSetup(){
-  return { src:'both', rounds:[...BANK.rounds], subs:Object.keys(BANK.SUB), fmt:'mc', count:10, review:true };
+  return { src:'both', rounds:[...BANK.rounds], subs:Object.keys(BANK.SUB), fmt:'mc', count:10, review:true, paper:'', exRound:BANK.rounds[BANK.rounds.length-1] || 0 };
 }
 function getSetup(){
   const d = defaultSetup(), s = Object.assign(d, S.setup || {});
@@ -564,7 +564,20 @@ function tfEligible(q){
   return q.ans.length === 1 && q.need === 1 && !(q.items && q.items.length) && !(q.images && q.images.length)
       && !/図|写真/.test(q.stem || '') && q.choices.length >= 4;
 }
+/* 過去問の本番形式：午前＝問題1〜100（ID の A）、午後＝問題101〜200（ID の P） */
+const PAPER_JA = { am:'午前（問題1〜100）', pm:'午後（問題101〜200）', r100:'100問ランダム' };
+function qSes(q){ const m = /^(\d+)([AP])(\d+)/.exec(q.id || ''); return m ? { s:m[2] === 'A' ? 'am' : 'pm', no:+m[3] } : null; }
+function isPaper(st){ return st.src === 'past' && (st.paper === 'am' || st.paper === 'pm'); }
+function isR100(st){ return st.src === 'past' && st.paper === 'r100'; }
+function countOf(st){ return isPaper(st) ? 9999 : isR100(st) ? 100 : st.count; }
+function paperText(st){
+  if(isPaper(st)) return `第${st.exRound}回 ${PAPER_JA[st.paper]}`;
+  if(isR100(st)) return PAPER_JA.r100;
+  return '';
+}
 function poolFor(st){
+  if(isPaper(st)) return BANK.Q.filter(q => q.src === 'past' && q.rnd === +st.exRound && (qSes(q) || {}).s === st.paper)
+                               .sort((a, b) => qSes(a).no - qSes(b).no);
   return BANK.Q.filter(q =>
     (st.src === 'both' || q.src === st.src) &&
     (q.src !== 'past' || st.rounds.includes(q.rnd)) &&
@@ -586,7 +599,7 @@ function renderSetup(){
       <div class="chips" id="rounds">${BANK.rounds.map(r => `<button class="chip ${SU.rounds.includes(r)?'on':''}" data-r="${r}">第${r}回</button>`).join('') || '<span class="mute">過去問がありません</span>'}</div>
     </div></div>
   <div class="card"><h2>🎯 問題の形式</h2>${seg('fmt',[['mc','5択'],['tf','〇×'],['mix','ミックス']])}
-    <p class="mute" style="margin:8px 0 0">〇×は、5択問題の選択肢を1つずつ「正しい？」「正解に当たる？」の形で出題します（組合せ問題・図の問題は5択で出題）。</p></div>
+    <p class="mute" style="margin:8px 0 0">〇×は、5択問題の選択肢を1つずつ「正しい？」の形で出題します（組合せ問題・図の問題は5択で出題）。</p></div>
   <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">🗂 科目・単元</h2>
     <div class="row" style="gap:6px"><button class="chip" id="allSub">すべて</button><button class="chip" id="noSub">解除</button></div></div>
     <div style="margin-top:12px" id="doms">${Object.values(BANK.DOM).map(d => `
@@ -594,7 +607,14 @@ function renderSetup(){
         <span style="flex:1">${esc(d.code)}　${esc(d.name)}</span><span class="mute">▾</span></summary>
         <div class="subs chips">${(subsByDom[d.code]||[]).map(s => `<button class="chip" data-s="${esc(s.code)}" ${cnt[s.code]?'':'disabled'}>${esc(s.name)} <span class="mute">${cnt[s.code]||0}</span></button>`).join('')}</div>
       </details>`).join('')}</div></div>
-  <div class="card"><h2>🔢 問題数</h2>${seg('count',[[5,'5'],[10,'10'],[20,'20'],[30,'30'],[50,'50'],[9999,'全部']])}
+  <div class="card"><h2>🔢 問題数</h2><div id="countBox">${seg('count',[[5,'5'],[10,'10'],[20,'20'],[30,'30'],[50,'50'],[9999,'全部']])}</div>
+    <div id="paperBox" style="margin-top:14px">
+      <b style="font-size:.9rem">過去問の本番形式（100問）</b><span class="mute" style="font-size:.8rem">　午前・午後・ランダム</span>
+      <div style="margin-top:8px">${seg('paper',[['','使わない'],['am','午前'],['pm','午後'],['r100','ランダム']])}</div>
+      <div class="row" id="exRoundRow" style="margin-top:10px;gap:8px;font-size:.9rem;font-weight:700">実施回
+        <select id="exRound" style="font-size:1rem;padding:6px 10px;border-radius:10px">${BANK.rounds.slice().reverse().map(r => `<option value="${r}" ${+SU.exRound===r?'selected':''}>第${r}回</option>`).join('')}</select></div>
+      <p class="mute" id="paperNote" style="margin:8px 0 0"></p>
+    </div>
     <label class="row" style="margin-top:12px;font-size:.88rem;font-weight:700"><input type="checkbox" id="rv" ${SU.review?'checked':''}> 「要確認」の付いた問題も出題する</label></div>
   <div class="card" style="position:sticky;bottom:8px;z-index:20">
     <div class="mute" id="poolInfo" style="text-align:center;margin-bottom:8px"></div>
@@ -611,14 +631,21 @@ function renderSetup(){
       const k = ss.filter(x => SU.subs.includes(x)).length;
       cb.className = 'cb' + (ss.length && k === ss.length ? ' on' : k ? ' part' : ''); cb.textContent = ss.length && k === ss.length ? '✓' : k ? '−' : '';
     });
+    const past = SU.src === 'past', pp = isPaper(SU), r1 = isR100(SU);
+    $('#paperBox').style.display = past ? '' : 'none';
+    $('#exRoundRow').style.display = pp ? '' : 'none';
+    $('#countBox').style.opacity = (pp || r1) ? '.35' : '';
+    $('#paperNote').textContent = pp ? '選んだ回の午前（問題1〜100）または午後（問題101〜200）を、問題番号の順にすべて出題します（科目・単元と「要確認」の設定は使いません）。'
+      : r1 ? '上で選んだ実施回・科目の過去問から、100問をランダムに出題します（午前・午後をまたいで選びます）。' : '';
     const n = poolFor(SU).length, w = totals().wrong;
-    $('#poolInfo').textContent = `条件に合う問題：${n.toLocaleString()}問 → ${Math.min(n, SU.count).toLocaleString()}問出題`;
+    $('#poolInfo').textContent = pp ? `${paperText(SU)}：${n}問を問題番号順に出題`
+      : `条件に合う問題：${n.toLocaleString()}問 → ${Math.min(n, countOf(SU)).toLocaleString()}問出題${r1 ? '（100問ランダム）' : ''}`;
     $('#go').disabled = !n; $('#goWeak').disabled = !w; $('#goWeak').textContent = `🔥 弱点克服（${w}）`;
     S.setup = SU; save();
   };
   $('#app').onclick = e => {
     const b = e.target.closest('button,.cb'); if(!b) return;
-    if(b.closest('.seg')){ const k = b.closest('.seg').dataset.k; SU[k] = k === 'count' ? +b.dataset.v : b.dataset.v; }
+    if(b.closest('.seg')){ const k = b.closest('.seg').dataset.k; SU[k] = k === 'count' ? +b.dataset.v : b.dataset.v; if(k === 'count') SU.paper = ''; }
     else if(b.dataset.r){ const r = +b.dataset.r; SU.rounds = SU.rounds.includes(r) ? SU.rounds.filter(x => x !== r) : [...SU.rounds, r]; }
     else if(b.dataset.rq){ SU.rounds = b.dataset.rq === 'all' ? [...BANK.rounds] : b.dataset.rq === 'r5' ? BANK.rounds.slice(-5) : []; }
     else if(b.dataset.s){ const s = b.dataset.s; SU.subs = SU.subs.includes(s) ? SU.subs.filter(x => x !== s) : [...SU.subs, s]; }
@@ -634,22 +661,16 @@ function renderSetup(){
     SFX.click(); paint();
   };
   $('#rv').onchange = e => { SU.review = e.target.checked; paint(); };
+  $('#exRound').onchange = e => { SU.exRound = +e.target.value; SFX.click(); paint(); };
   paint();
 }
 
 /* ------------------------- 出題セッション ------------------------- */
 let SES = null;
-/* 否定形（「〜ないのは」「誤っているのは」など）の問題は、
-   「正しい？」ではなく「正解に当たる？」と聞く。○＝正解の選択肢、×＝正解ではない */
 function tfKind(stem){
-  if(/(誤って|誤り|正しくない|適切でない|不適切|該当しない|含まれない|みられない|ないのはどれか|ないもの)/.test(stem)) return 'neg';
+  if(/(誤って|誤り|正しくない|適切でない|不適切|該当しない|含まれない|みられない|でないのはどれか|ないのはどれか)/.test(stem)) return 'neg';
   if(/(正しいのはどれか|適切なのはどれか)/.test(stem)) return 'pos';
   return 'ans';
-}
-function tfAsk(kind){
-  if(kind === 'neg') return 'この記述は、問いの正解に当たる？';
-  if(kind === 'pos') return 'この記述は正しい？';
-  return 'この選択肢は「正答」？';
 }
 function makeItem(q, fmt){
   let f = fmt === 'mix' ? (tfEligible(q) && Math.random() < .5 ? 'tf' : 'mc') : fmt;
@@ -657,15 +678,14 @@ function makeItem(q, fmt){
   if(f === 'mc') return { q, fmt:'mc' };
   const a = q.ans[0] - 1, others = q.choices.map((_, i) => i).filter(i => i !== a);
   const ci = Math.random() < .45 ? a : rnd(others), isAns = ci === a, kind = tfKind(q.stem || '');
-  /* 聞き方を「正解に当たる？」に統一したので、○＝その選択肢が正答（isAns）で固定 */
-  return { q, fmt:'tf', ci, kind, truth: isAns };
+  return { q, fmt:'tf', ci, kind, truth: kind === 'neg' ? !isAns : isAns };
 }
 function startSession(mode){
   const st = getSetup();
   let pool = mode === 'weak' ? Object.keys(S.wrong).map(id => BANK.byId[id]).filter(Boolean) : poolFor(st);
   if(mode === 'weak' && st.fmt === 'tf' && pool.some(tfEligible)) pool = pool.filter(tfEligible);
   if(!pool.length){ alert(mode === 'weak' ? '弱点リストは空です。すばらしい！' : '条件に合う問題がありません。'); return; }
-  const qs = shuffle(pool).slice(0, Math.min(st.count, pool.length));
+  const qs = mode !== 'weak' && isPaper(st) ? pool : shuffle(pool).slice(0, Math.min(countOf(st), pool.length));
   const fmt = mode === 'weak' && st.fmt === 'tf' && !pool.some(tfEligible) ? 'mc' : st.fmt;
   SES = { mode, st, fmt, items:qs.map(q => makeItem(q, fmt)), i:0, res:[], combo:0, maxCombo:0, prevWrong:false, done:false, t0:Date.now() };
   go('quiz');
@@ -683,7 +703,7 @@ function renderQuiz(){
   if(it.fmt === 'tf'){
     body = `<div class="mute" style="font-weight:700">問：${br(q.stem)}</div>
       <div class="tfcard">「${br(q.choices[it.ci])}」</div>
-      <div class="tfask">${tfAsk(it.kind)}</div>
+      <div class="tfask">${it.kind === 'ans' ? 'この選択肢は「正答」？' : 'この記述は正しい？'}</div>
       <div class="tfbtns"><button class="tfbtn o" data-tf="1">〇</button><button class="tfbtn x" data-tf="0">×</button></div>`;
   }else{
     body = `<div class="stem">${br(q.stem)}${q.need===2?' <span class="badge rv">2つ選ぶ</span>':''}</div>${items}${imgs}
@@ -759,10 +779,7 @@ function renderFeedback(it, ok, conquered){
   let verdict = ok ? `⭕ 正解！${conquered ? '　弱点克服🎉' : ''}` : '❌ 不正解…';
   let sub = '';
   if(it.fmt === 'tf'){
-    const ansPart = `この問題の正答は ${ansTxt} 「${esc(q.choices[q.ans[0]-1])}」`;
-    sub = it.kind === 'pos'
-      ? `正しくは <b>${it.truth ? '〇' : '×'}</b>。${ansPart}`
-      : `この記述は正解に<b>${it.truth ? '当たります（〇）' : '当たりません（×）'}</b>。${ansPart}`;
+    sub = `正しくは <b>${it.truth ? '〇' : '×'}</b>。この問題の正答は ${ansTxt} 「${esc(q.choices[q.ans[0]-1])}」`;
   }else sub = `正答：<b>${ansTxt}</b>${q.ans.length > 1 && q.need === 1 ? '（複数正答）' : ''}`;
   const mainExp = it.fmt === 'tf' && q.cexp && q.cexp[it.ci] ? `<b>この選択肢：</b>${br(q.cexp[it.ci])}<br><br>${br(q.exp)}` : br(q.exp || '解説は準備中です。');
   const ce = q.cexp ? `<details class="more" ${it.fmt==='mc' && !ok ? 'open' : ''}><summary>選択肢ごとの解説</summary>
@@ -791,7 +808,7 @@ function finish(){
   const n = SES.res.length, c = SES.res.filter(r => r.ok).length, byDom = {}, bySub = {};
   SES.res.forEach(r => { (byDom[r.dc] = byDom[r.dc] || [0,0])[1]++; if(r.ok) byDom[r.dc][0]++;
                          (bySub[r.sc] = bySub[r.sc] || [0,0])[1]++; if(r.ok) bySub[r.sc][0]++; });
-  SES.summary = { t:Date.now(), n, c, rate:pct(c,n), mode:SES.mode, fmt:SES.fmt, src:SES.st.src, maxCombo:SES.maxCombo,
+  SES.summary = { t:Date.now(), n, c, rate:pct(c,n), mode:SES.mode, fmt:SES.fmt, src:SES.st.src, paper:SES.mode === 'weak' ? '' : paperText(SES.st), maxCombo:SES.maxCombo,
                   byDom, bySub, wrongIds:SES.res.filter(r => !r.ok).map(r => r.id) };
   S.hist.unshift(SES.summary); S.hist = S.hist.slice(0, 200); save();
   go('result');
@@ -799,6 +816,11 @@ function finish(){
 
 /* ------------------------- 結果 ＆ 教員への送信 ------------------------- */
 function scopeText(sm){
+  if(sm.paper && /回/.test(sm.paper)) return sm.paper;
+  if(sm.paper) return `${sm.paper}：${scopeTextSub(sm)}`;
+  return scopeTextSub(sm);
+}
+function scopeTextSub(sm){
   const subs = Object.keys(sm.bySub);
   return subs.length <= 6 ? subs.map(subName).join('、') : `${Object.keys(sm.byDom).map(domName).join('、')}（${subs.length}科目）`;
 }
@@ -957,7 +979,7 @@ function renderSettings(){
 }
 
 /* ------------------------- スマホ対応（ホーム画面追加・オフライン） ------------------------- */
-const APP_VER = '3.2（2026-10-22）';
+const APP_VER = '3.1（2026-12-21）';
 function isStandalone(){ return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
 const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const IS_MOBILE = IS_IOS || /Android|Mobile/.test(navigator.userAgent);
